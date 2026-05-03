@@ -1,0 +1,37 @@
+name: Rust Server Scraper
+
+on:
+  # 10分ごとに実行 (GitHub Actions の最小間隔は5分)
+  schedule:
+    - cron: "*/10 * * * *"
+
+  # 手動実行も可能
+  workflow_dispatch:
+
+jobs:
+  scrape:
+    name: Collect Server Data
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scraper/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r scraper/requirements.txt
+
+      - name: Run scraper
+        working-directory: scraper
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RUST_SERVERS: ${{ secrets.RUST_SERVERS }}
+        run: python scraper.py

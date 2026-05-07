@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS public.servers (
     id              UUID            PRIMARY KEY DEFAULT gen_random_uuid(),
     name            TEXT            NOT NULL,                       -- サーバー表示名 (例: "Rust Official #1")
     ip              INET            NOT NULL,                       -- クエリ対象IP
+    server_port     INTEGER         CHECK (server_port BETWEEN 1 AND 65535), -- ゲーム接続ポート (通常 28015)
     query_port      INTEGER         NOT NULL CHECK (query_port BETWEEN 1 AND 65535),  -- A2Sクエリポート (通常 28016)
     max_players     INTEGER         NOT NULL DEFAULT 200,
     current_players INTEGER         NOT NULL DEFAULT 0,
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS public.servers (
 
 COMMENT ON TABLE  public.servers              IS 'Rustサーバーのマスター情報';
 COMMENT ON COLUMN public.servers.ip           IS 'A2Sクエリ対象のIPアドレス';
+COMMENT ON COLUMN public.servers.server_port  IS 'ゲーム接続ポート (通常 query_port - 1)';
 COMMENT ON COLUMN public.servers.query_port   IS 'A2Sクエリポート (通常ゲームポート+1)';
 COMMENT ON COLUMN public.servers.current_seed IS 'マップSeed (server.infoルールから取得)';
 COMMENT ON COLUMN public.servers.current_size IS 'マップSizde (server.worldsizeルールから取得)';

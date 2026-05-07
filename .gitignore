@@ -23,3 +23,9 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Next.js
+node_modules/
+.next/
+out/
+.vercel

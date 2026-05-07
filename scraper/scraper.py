@@ -22,6 +22,7 @@ python-a2s を使用してサーバーにA2Sクエリを送り、
 import os
 import sys
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -42,7 +43,9 @@ logger = logging.getLogger(__name__)
 # -------------------------------------------------------
 # 定数
 # -------------------------------------------------------
-A2S_TIMEOUT: float = 5.0          # A2Sクエリのタイムアウト (秒)
+A2S_TIMEOUT: float = float(os.environ.get("A2S_TIMEOUT_SECONDS", "5.0"))  # 秒
+A2S_RETRIES: int = int(os.environ.get("A2S_RETRIES", "2"))
+A2S_RETRY_DELAY_SECONDS: float = float(os.environ.get("A2S_RETRY_DELAY_SECONDS", "1.0"))
 RUST_SEED_RULE_KEY = "world.seed"  # server.rules() で使われるキー名
 RUST_SIZE_RULE_KEY = "world.size"  # server.rules() で使われるキー名
 
@@ -71,14 +74,19 @@ def query_server_info(ip: str, port: int) -> Optional[a2s.SourceInfo]:
     失敗時は None を返す。
     """
     address = (ip, port)
-    try:
-        info = a2s.info(address, timeout=A2S_TIMEOUT)
-        logger.info(f"[{ip}:{port}] INFO取得成功: {info.server_name!r} "
-                    f"({info.player_count}/{info.max_players})")
-        return info
-    except Exception as e:
-        logger.warning(f"[{ip}:{port}] INFO取得失敗: {e}")
-        return None
+    for attempt in range(1, A2S_RETRIES + 1):
+        try:
+            info = a2s.info(address, timeout=A2S_TIMEOUT)
+            logger.info(
+                f"[{ip}:{port}] INFO取得成功: {info.server_name!r} "
+                f"({info.player_count}/{info.max_players})"
+            )
+            return info
+        except Exception as e:
+            logger.warning(f"[{ip}:{port}] INFO取得失敗 (attempt {attempt}/{A2S_RETRIES}): {e}")
+            if attempt < A2S_RETRIES:
+                time.sleep(A2S_RETRY_DELAY_SECONDS)
+    return None
 
 
 def query_server_rules(ip: str, port: int) -> dict:
@@ -88,12 +96,16 @@ def query_server_rules(ip: str, port: int) -> dict:
     Note: Rustサーバーは rulesクエリに数秒かかることがある。
     """
     address = (ip, port)
-    try:
-        rules = a2s.rules(address, timeout=A2S_TIMEOUT)
-        return rules
-    except Exception as e:
-        logger.warning(f"[{ip}:{port}] RULES取得失敗 (seed/sizeは None になります): {e}")
-        return {}
+    for attempt in range(1, A2S_RETRIES + 1):
+        try:
+            rules = a2s.rules(address, timeout=A2S_TIMEOUT)
+            return rules
+        except Exception as e:
+            logger.warning(f"[{ip}:{port}] RULES取得失敗 (attempt {attempt}/{A2S_RETRIES}): {e}")
+            if attempt < A2S_RETRIES:
+                time.sleep(A2S_RETRY_DELAY_SECONDS)
+    logger.warning(f"[{ip}:{port}] RULES取得失敗 (seed/sizeは None になります)")
+    return {}
 
 
 # -------------------------------------------------------
@@ -102,6 +114,9 @@ def query_server_rules(ip: str, port: int) -> dict:
 def upsert_server(
     supabase: Client,
     server_id: str,
+    ip: str,
+    port: int,
+    server_port: int,
     info: a2s.SourceInfo,
     seed: Optional[int],
     size: Optional[int],
@@ -113,6 +128,10 @@ def upsert_server(
     """
     payload = {
         "id": server_id,
+        "name": info.server_name,
+        "ip": ip,
+        "server_port": server_port,
+        "query_port": port,
         "current_players": info.player_count,
         "max_players": info.max_players,
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -123,11 +142,20 @@ def upsert_server(
         payload["current_size"] = size
 
     try:
-        response = (
-            supabase.table("servers")
-            .upsert(payload, on_conflict="id")
-            .execute()
-        )
+        try:
+            response = (
+                supabase.table("servers")
+                .upsert(payload, on_conflict="id")
+                .execute()
+            )
+        except Exception:
+            # Backward compatibility: migration may not be applied yet.
+            payload.pop("server_port", None)
+            response = (
+                supabase.table("servers")
+                .upsert(payload, on_conflict="id")
+                .execute()
+            )
         logger.info(f"[servers] UPSERT 完了: id={server_id}")
         return response
     except Exception as e:
@@ -216,7 +244,7 @@ def process_server(supabase: Client, ip: str, port: int, server_id: str) -> None
     logger.info(f"Seed={seed}, Size={size}")
 
     # 3. servers テーブル UPSERT
-    upsert_server(supabase, server_id, info, seed, size)
+    upsert_server(supabase, server_id, ip, port, max(1, port - 1), info, seed, size)
 
     # 4. population_history テーブル INSERT
     insert_population_history(supabase, server_id, info.player_count)
